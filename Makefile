@@ -90,6 +90,15 @@ CFLAGS += -DSCHED_MLFQ
 else
 $(error SCHEDULER='$(SCHEDULER)' no reconocido. Valores validos: RR o MLFQ)
 endif
+# Trazas detalladas: TRACE=1 activa, TRACE=0 desactiva (por defecto 0)
+TRACE ?= 0
+ifeq ($(TRACE),1)
+CFLAGS += -DTRACE=1
+else ifeq ($(TRACE),0)
+CFLAGS += -DTRACE=0
+else
+$(error TRACE='$(TRACE)' no reconocido. Valores validos: 0 o 1)
+endif
 # Disable PIE when possible (for Ubuntu 16.10 toolchain)
 ifneq ($(shell $(CC) -dumpspecs 2>/dev/null | grep -e '[^f]no-pie'),)
 CFLAGS += -fno-pie -no-pie

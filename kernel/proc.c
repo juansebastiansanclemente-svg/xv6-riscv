@@ -298,6 +298,7 @@ kfork(void)
   release(&wait_lock);
 
   acquire(&np->lock);
+  np->ctime = ticks;   // t_creacion: hijo creado correctamente, antes de su primera ejecucion
   np->state = RUNNABLE;
   release(&np->lock);
 
@@ -329,6 +330,14 @@ kexit(int status)
 
   if (p == initproc)
     panic("init exiting");
+
+  // t_terminacion: al entrar en la ruta de salida, antes del resumen y del estado zombi
+  acquire(&p->lock);
+  p->etime = ticks;
+  release(&p->lock);
+  // Resumen de medicion: siempre activo (TRACE=0 y TRACE=1)
+  printk("tick=%d policy=%s pid=%d event=SUMMARY name=%s t_creacion=%d t_terminacion=%d tiempo_sistema=%d\n",
+         p->etime, SCHED_NAME, p->pid, p->name, p->ctime, p->etime, p->etime - p->ctime);
 
   // Close all open files.
   for (int fd = 0; fd < NOFILE; fd++) {

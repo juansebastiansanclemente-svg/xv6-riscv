@@ -19,3 +19,10 @@
 #define MLFQ_Q1      10    // quantum de Q1 en ticks de CPU
 #define MLFQ_Q2      15    // quantum de Q2 en ticks de CPU
 #define MLFQ_BOOST   100   // periodo del priority boost en ticks del reloj
+
+// Nombre del planificador activo, usado en el arranque y en las trazas
+#ifdef SCHED_MLFQ
+#define SCHED_NAME "MLFQ"
+#else
+#define SCHED_NAME "RR"
+#endif
