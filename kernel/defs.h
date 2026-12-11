@@ -82,6 +82,10 @@ void            printkinit(void);
 int             cpuid(void);
 void            kexit(int);
 int             kfork(void);
+#ifdef SCHED_MLFQ
+int             mlfq_tail_seq(void);
+int             mlfq_head_seq(void);
+#endif
 int             growproc(int);
 void            proc_mapstacks(pagetable_t);
 pagetable_t     proc_pagetable(struct proc *);

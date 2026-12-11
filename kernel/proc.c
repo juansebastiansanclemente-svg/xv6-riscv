@@ -18,6 +18,27 @@ struct spinlock pid_lock;
 extern void forkret(void);
 static void freeproc(struct proc *p);
 
+#ifdef SCHED_MLFQ
+// Contadores de turno de las colas logicas MLFQ (decision de diseno 4).
+// Se modifican con operaciones atomicas, sin candado propio.
+static int qtail = 0;   // sube: turnos para entrar al final de una cola
+static int qhead = 0;   // baja: turnos para quedar al frente de una cola
+
+// Devuelve un turno mayor que todos los anteriores (final de la cola).
+int
+mlfq_tail_seq(void)
+{
+  return __sync_add_and_fetch(&qtail, 1);
+}
+
+// Devuelve un turno menor que todos los anteriores (frente de la cola).
+int
+mlfq_head_seq(void)
+{
+  return __sync_sub_and_fetch(&qhead, 1);
+}
+#endif
+
 extern char trampoline[]; // trampoline.S
 
 // helps ensure that wakeups of wait()ing
@@ -124,6 +145,9 @@ allocproc(void)
 found:
   p->pid = allocpid();
   p->state = USED;
+  p->level = 0;        // MLFQ: todo proceso nuevo empieza en Q0
+  p->used = 0;         // MLFQ: con consumo cero
+  p->qseq = 0;         // MLFQ: el turno se asigna al entrar a la cola
 
   // Allocate a trapframe page.
   if ((p->trapframe = (struct trapframe *)kalloc()) == 0) {

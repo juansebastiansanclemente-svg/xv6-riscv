@@ -90,6 +90,9 @@ struct proc {
   int pid;              // Process ID
   uint ctime;           // tick de creacion (t_creacion)
   uint etime;           // tick de terminacion (t_terminacion)
+  int level;            // MLFQ: nivel de la cola (0=Q0, 1=Q1, 2=Q2)
+  int used;             // MLFQ: ticks de CPU consumidos en este nivel
+  int qseq;             // MLFQ: numero de turno en su cola (menor = sale antes)
 
   // wait_lock must be held when using this:
   struct proc *parent; // Parent process
