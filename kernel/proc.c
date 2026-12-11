@@ -39,6 +39,17 @@ mlfq_head_seq(void)
 }
 #endif
 
+// Pone al proceso en estado RUNNABLE. En MLFQ ademas le da un turno nuevo,
+// es decir, lo coloca al final de su cola. p->lock debe estar tomado.
+static void
+setrunnable(struct proc *p)
+{
+  p->state = RUNNABLE;
+#ifdef SCHED_MLFQ
+  p->qseq = mlfq_tail_seq();
+#endif
+}
+
 extern char trampoline[]; // trampoline.S
 
 // helps ensure that wakeups of wait()ing
@@ -249,7 +260,7 @@ userinit(void)
 
   p->cwd = namei("/");
 
-  p->state = RUNNABLE;
+  setrunnable(p);
 
   release(&p->lock);
 }
@@ -324,7 +335,7 @@ kfork(void)
   acquire(&np->lock);
   np->ctime = ticks;   // t_creacion: hijo creado correctamente, antes de su primera ejecucion
   TRACE_EV(np->pid, "CREATE", "N/A", "N/A", 0, "FORK");
-  np->state = RUNNABLE;
+  setrunnable(np);
   release(&np->lock);
 
   return pid;
@@ -537,7 +548,7 @@ yield(void)
 {
   struct proc *p = myproc();
   acquire(&p->lock);
-  p->state = RUNNABLE;
+  setrunnable(p);
   sched();
   release(&p->lock);
 }
@@ -622,7 +633,7 @@ wakeup(void *chan)
       // If this waiting process has gotten so far as to actually
       // go to sleep, also set it back to RUNNING.
       if (p->state == SLEEPING) {
-        p->state = RUNNABLE;
+        setrunnable(p);
       }
     }
     release(&p->lock);
@@ -646,7 +657,7 @@ kkill(int pid)
       p->killed = 1;
       if (p->state == SLEEPING) {
         // Wake process from sleep().
-        p->state = RUNNABLE;
+        setrunnable(p);
       }
       release(&p->lock);
       return 0;
