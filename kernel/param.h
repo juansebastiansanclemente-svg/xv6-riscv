@@ -12,3 +12,10 @@
 #define FSSIZE      2000              // size of file system in blocks
 #define MAXPATH     128               // maximum file path name
 #define USERSTACK   1                 // user stack pages
+
+// Parametros de MLFQ (seccion 3 del enunciado)
+#define MLFQ_NQUEUE  3     // numero de colas: Q0, Q1, Q2
+#define MLFQ_Q0      5     // quantum de Q0 en ticks de CPU
+#define MLFQ_Q1      10    // quantum de Q1 en ticks de CPU
+#define MLFQ_Q2      15    // quantum de Q2 en ticks de CPU
+#define MLFQ_BOOST   100   // periodo del priority boost en ticks del reloj
