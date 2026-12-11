@@ -299,6 +299,7 @@ kfork(void)
 
   acquire(&np->lock);
   np->ctime = ticks;   // t_creacion: hijo creado correctamente, antes de su primera ejecucion
+  TRACE_EV(np->pid, "CREATE", "N/A", "N/A", 0, "FORK");
   np->state = RUNNABLE;
   release(&np->lock);
 
@@ -338,6 +339,7 @@ kexit(int status)
   // Resumen de medicion: siempre activo (TRACE=0 y TRACE=1)
   printk("tick=%d policy=%s pid=%d event=SUMMARY name=%s t_creacion=%d t_terminacion=%d tiempo_sistema=%d\n",
          p->etime, SCHED_NAME, p->pid, p->name, p->ctime, p->etime, p->etime - p->ctime);
+  TRACE_EV(p->pid, "TERMINATE", "N/A", "N/A", 0, "EXIT");
 
   // Close all open files.
   for (int fd = 0; fd < NOFILE; fd++) {
