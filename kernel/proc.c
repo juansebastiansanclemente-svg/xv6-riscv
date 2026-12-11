@@ -488,6 +488,40 @@ scheduler(void)
     intr_off();
 
     int found = 0;
+#ifdef SCHED_MLFQ
+    // MLFQ fase 1: buscar el listo de menor nivel y, a igualdad, menor turno
+    struct proc *best = 0;
+    int blevel = 0;
+    int bseq = 0;
+    for (p = proc; p < &proc[NPROC]; p++) {
+      acquire(&p->lock);
+      if (p->state == RUNNABLE &&
+          (best == 0 || p->level < blevel ||
+           (p->level == blevel && p->qseq < bseq))) {
+        best = p;
+        blevel = p->level;
+        bseq = p->qseq;
+      }
+      release(&p->lock);
+    }
+    // MLFQ fase 2: ejecutar al candidato elegido, si sigue listo
+    if (best) {
+      p = best;
+      acquire(&p->lock);
+      if (p->state == RUNNABLE) {
+        p->state = RUNNING;
+        c->proc = p;
+        swtch(&c->context, &p->context);
+
+        // Don't re-enable interrupts on release.
+        mycpu()->intena = 0;
+
+        c->proc = 0;
+        found = 1;
+      }
+      release(&p->lock);
+    }
+#else
     for (p = proc; p < &proc[NPROC]; p++) {
       acquire(&p->lock);
       if (p->state == RUNNABLE) {
@@ -508,6 +542,7 @@ scheduler(void)
       }
       release(&p->lock);
     }
+#endif
     if (found == 0) {
       // nothing to run; stop running on this core until an interrupt.
       asm volatile("wfi");
