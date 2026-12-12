@@ -37,6 +37,34 @@ mlfq_head_seq(void)
 {
   return __sync_sub_and_fetch(&qhead, 1);
 }
+
+// Quantum de cada nivel, en ticks de CPU, y nombres de cola para las trazas.
+static const int mlfq_quantum[MLFQ_NQUEUE] = {MLFQ_Q0, MLFQ_Q1, MLFQ_Q2};
+char *mlfq_qname[MLFQ_NQUEUE] = {"Q0", "Q1", "Q2"};
+
+// Se llama en cada tick del reloj. Cobra un tick de CPU al proceso que
+// estaba corriendo. Devuelve 1 si agoto su quantum (debe ceder la CPU)
+// y 0 si puede seguir corriendo.
+int
+mlfq_tick(void)
+{
+  struct proc *p = myproc();
+  int ceder = 0;
+
+  acquire(&p->lock);
+  p->used++;
+  if (p->used >= mlfq_quantum[p->level]) {
+    // Baja un nivel; en Q2 se queda en Q2 y solo rota al final.
+    int to = p->level < MLFQ_NQUEUE - 1 ? p->level + 1 : p->level;
+    TRACE_EV(p->pid, to == p->level ? "ROTATE" : "DEMOTE",
+             mlfq_qname[p->level], mlfq_qname[to], p->used, "QUANTUM");
+    p->level = to;
+    p->used = 0;
+    ceder = 1;
+  }
+  release(&p->lock);
+  return ceder;
+}
 #endif
 
 // Pone al proceso en estado RUNNABLE. En MLFQ ademas le da un turno nuevo,
