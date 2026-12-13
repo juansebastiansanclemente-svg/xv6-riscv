@@ -86,6 +86,8 @@ int             kfork(void);
 int             mlfq_tail_seq(void);
 int             mlfq_head_seq(void);
 int             mlfq_tick(void);
+void            mlfq_boost(void);
+void            yield_preempt(void);
 #endif
 int             growproc(int);
 void            proc_mapstacks(pagetable_t);

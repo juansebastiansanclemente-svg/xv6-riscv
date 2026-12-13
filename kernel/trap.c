@@ -83,8 +83,16 @@ usertrap(void)
 
   // give up the CPU if this is a timer interrupt.
 #ifdef SCHED_MLFQ
-  if (which_dev == 2 && mlfq_tick())
-    yield();
+  if (which_dev == 2) {
+    int act = mlfq_tick();
+    if (ticks % MLFQ_BOOST == 0) {
+      mlfq_boost();
+    } else if (act == 1) {
+      yield();
+    } else if (act == 2) {
+      yield_preempt();
+    }
+  }
 #else
   if (which_dev == 2)
     yield();
@@ -159,8 +167,20 @@ kerneltrap()
 
   // give up the CPU if this is a timer interrupt.
 #ifdef SCHED_MLFQ
-  if (which_dev == 2 && myproc() != 0 && mlfq_tick())
-    yield();
+  if (which_dev == 2) {
+    if (myproc() != 0) {
+      int act = mlfq_tick();
+      if (ticks % MLFQ_BOOST == 0) {
+        mlfq_boost();
+      } else if (act == 1) {
+        yield();
+      } else if (act == 2) {
+        yield_preempt();
+      }
+    } else if (ticks % MLFQ_BOOST == 0) {
+      mlfq_boost();
+    }
+  }
 #else
   if (which_dev == 2 && myproc() != 0)
     yield();
