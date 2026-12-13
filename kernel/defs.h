@@ -82,6 +82,13 @@ void            printkinit(void);
 int             cpuid(void);
 void            kexit(int);
 int             kfork(void);
+#ifdef SCHED_MLFQ
+int             mlfq_tail_seq(void);
+int             mlfq_head_seq(void);
+int             mlfq_tick(void);
+void            mlfq_boost(void);
+void            yield_preempt(void);
+#endif
 int             growproc(int);
 void            proc_mapstacks(pagetable_t);
 pagetable_t     proc_pagetable(struct proc *);
@@ -184,3 +191,12 @@ void            virtio_disk_intr(void);
 
 // number of elements in fixed-size array
 #define NELEM(x) (sizeof(x) / sizeof((x)[0]))
+
+// Traza de eventos de planificacion (solo se compila si TRACE=1)
+#if TRACE
+#define TRACE_EV(pid, ev, from, to, used, reason) \
+  printk("tick=%d policy=%s pid=%d event=%s from=%s to=%s used=%d reason=%s\n", \
+         ticks, SCHED_NAME, (pid), (ev), (from), (to), (used), (reason))
+#else
+#define TRACE_EV(pid, ev, from, to, used, reason) do {} while (0)
+#endif

@@ -18,6 +18,158 @@ struct spinlock pid_lock;
 extern void forkret(void);
 static void freeproc(struct proc *p);
 
+#ifdef SCHED_MLFQ
+// Contadores de turno de las colas logicas MLFQ (decision de diseno 4).
+// Se modifican con operaciones atomicas, sin candado propio.
+static int qtail = 0;   // sube: turnos para entrar al final de una cola
+static int qhead = 0;   // baja: turnos para quedar al frente de una cola
+
+// Devuelve un turno mayor que todos los anteriores (final de la cola).
+int
+mlfq_tail_seq(void)
+{
+  return __sync_add_and_fetch(&qtail, 1);
+}
+
+// Devuelve un turno menor que todos los anteriores (frente de la cola).
+int
+mlfq_head_seq(void)
+{
+  return __sync_sub_and_fetch(&qhead, 1);
+}
+
+// Quantum de cada nivel, en ticks de CPU, y nombres de cola para las trazas.
+static const int mlfq_quantum[MLFQ_NQUEUE] = {MLFQ_Q0, MLFQ_Q1, MLFQ_Q2};
+char *mlfq_qname[MLFQ_NQUEUE] = {"Q0", "Q1", "Q2"};
+
+// Devuelve 1 si existe un proceso RUNNABLE con mayor prioridad (menor level) que lvl.
+static int
+mlfq_has_higher_prio(int lvl)
+{
+  struct proc *q;
+  int found = 0;
+  for (q = proc; q < &proc[NPROC]; q++) {
+    acquire(&q->lock);
+    if (q->state == RUNNABLE && q->level < lvl) {
+      found = 1;
+      release(&q->lock);
+      break;
+    }
+    release(&q->lock);
+  }
+  return found;
+}
+
+// Se llama en cada tick del reloj. Cobra un tick de CPU al proceso que
+// estaba corriendo.
+// Devuelve:
+//   0 -> sigue corriendo
+//   1 -> agoto su quantum (ceder al final de la cola)
+//   2 -> desalojado por prioridad superior (ceder al frente de su cola)
+int
+mlfq_tick(void)
+{
+  struct proc *p = myproc();
+  int action = 0;
+  int cur_lvl= 0;
+
+  acquire(&p->lock);
+  p->used++;
+  cur_lvl = p->level;
+
+  if (ticks % MLFQ_BOOST == 0){
+    release(&p->lock);
+    return 0;
+    }
+  if (p->used >= mlfq_quantum[p->level]) {
+    // Baja un nivel; en Q2 se queda en Q2 y solo rota al final.
+    int to = p->level < MLFQ_NQUEUE - 1 ? p->level + 1 : p->level;
+    TRACE_EV(p->pid, to == p->level ? "ROTATE" : "DEMOTE",
+             mlfq_qname[p->level], mlfq_qname[to], p->used, "QUANTUM");
+    p->level = to;
+    p->used = 0;
+    action = 1;
+  }
+  release(&p->lock);
+  if (action == 0 && cur_lvl > 0 && mlfq_has_higher_prio(cur_lvl)) {
+    action = 2;
+    }
+  return action;
+}
+#endif
+
+// Pone al proceso en estado RUNNABLE. En MLFQ ademas le da un turno nuevo,
+// es decir, lo coloca al final de su cola. p->lock debe estar tomado.
+static void
+setrunnable(struct proc *p)
+{
+  p->state = RUNNABLE;
+#ifdef SCHED_MLFQ
+  p->qseq = mlfq_tail_seq();
+#endif
+}
+#ifdef SCHED_MLFQ
+// Regla 3.5: Recuperacion global de prioridad cada MLFQ_BOOST ticks.
+// Reconstruye Q0 concatenando los RUNNABLE de Q0, Q1 y Q2 en su orden relativo,
+// y coloca al final al proceso que estaba RUNNING (si existe).
+void
+mlfq_boost(void)
+{
+  struct proc *cur = myproc();
+  struct proc *list[NPROC];
+  int n = 0;
+
+  for (struct proc *p = proc; p < &proc[NPROC]; p++) {
+    if (p == cur)
+      continue;
+    acquire(&p->lock);
+    if (p->state == RUNNABLE) {
+      list[n++] = p;
+    }
+    release(&p->lock);
+  }
+
+  for (int i = 0; i < n - 1; i++) {
+    for (int j = i + 1; j < n; j++) {
+      if (list[j]->level < list[i]->level ||
+          (list[j]->level == list[i]->level && list[j]->qseq < list[i]->qseq)) {
+        struct proc *tmp = list[i];
+        list[i] = list[j];
+        list[j] = tmp;
+      }
+    }
+  }
+
+  for (int i = 0; i < n; i++) {
+    struct proc *p = list[i];
+    acquire(&p->lock);
+    if (p->state == RUNNABLE) {
+      int old_lvl = p->level;
+      int old_used = p->used;
+      p->level = 0;
+      p->used = 0;
+      p->qseq = mlfq_tail_seq();
+      TRACE_EV(p->pid, "BOOST", mlfq_qname[old_lvl], "Q0", old_used, "PERIODIC");
+    }
+    release(&p->lock);
+  }
+
+  if (cur != 0) {
+    acquire(&cur->lock);
+    if (cur->state == RUNNING) {
+      int old_lvl = cur->level;
+      int old_used = cur->used;
+      cur->level = 0;
+      cur->used = 0;
+      TRACE_EV(cur->pid, "BOOST", mlfq_qname[old_lvl], "Q0", old_used, "PERIODIC");
+      setrunnable(cur);
+      sched();
+    }
+    release(&cur->lock);
+  }
+}
+#endif
+
 extern char trampoline[]; // trampoline.S
 
 // helps ensure that wakeups of wait()ing
@@ -124,6 +276,9 @@ allocproc(void)
 found:
   p->pid = allocpid();
   p->state = USED;
+  p->level = 0;        // MLFQ: todo proceso nuevo empieza en Q0
+  p->used = 0;         // MLFQ: con consumo cero
+  p->qseq = 0;         // MLFQ: el turno se asigna al entrar a la cola
 
   // Allocate a trapframe page.
   if ((p->trapframe = (struct trapframe *)kalloc()) == 0) {
@@ -225,7 +380,7 @@ userinit(void)
 
   p->cwd = namei("/");
 
-  p->state = RUNNABLE;
+  setrunnable(p);
 
   release(&p->lock);
 }
@@ -298,7 +453,9 @@ kfork(void)
   release(&wait_lock);
 
   acquire(&np->lock);
-  np->state = RUNNABLE;
+  np->ctime = ticks;   // t_creacion: hijo creado correctamente, antes de su primera ejecucion
+  TRACE_EV(np->pid, "CREATE", "N/A", "N/A", 0, "FORK");
+  setrunnable(np);
   release(&np->lock);
 
   return pid;
@@ -329,6 +486,15 @@ kexit(int status)
 
   if (p == initproc)
     panic("init exiting");
+
+  // t_terminacion: al entrar en la ruta de salida, antes del resumen y del estado zombi
+  acquire(&p->lock);
+  p->etime = ticks;
+  release(&p->lock);
+  // Resumen de medicion: siempre activo (TRACE=0 y TRACE=1)
+  printk("tick=%d policy=%s pid=%d event=SUMMARY name=%s t_creacion=%d t_terminacion=%d tiempo_sistema=%d\n",
+         p->etime, SCHED_NAME, p->pid, p->name, p->ctime, p->etime, p->etime - p->ctime);
+  TRACE_EV(p->pid, "TERMINATE", "N/A", "N/A", 0, "EXIT");
 
   // Close all open files.
   for (int fd = 0; fd < NOFILE; fd++) {
@@ -442,6 +608,41 @@ scheduler(void)
     intr_off();
 
     int found = 0;
+#ifdef SCHED_MLFQ
+    // MLFQ fase 1: buscar el listo de menor nivel y, a igualdad, menor turno
+    struct proc *best = 0;
+    int blevel = 0;
+    int bseq = 0;
+    for (p = proc; p < &proc[NPROC]; p++) {
+      acquire(&p->lock);
+      if (p->state == RUNNABLE &&
+          (best == 0 || p->level < blevel ||
+           (p->level == blevel && p->qseq < bseq))) {
+        best = p;
+        blevel = p->level;
+        bseq = p->qseq;
+      }
+      release(&p->lock);
+    }
+    // MLFQ fase 2: ejecutar al candidato elegido, si sigue listo
+    if (best) {
+      p = best;
+      acquire(&p->lock);
+      if (p->state == RUNNABLE) {
+        p->state = RUNNING;
+        TRACE_EV(p->pid, "DISPATCH", mlfq_qname[p->level], mlfq_qname[p->level], p->used, "SCHED");
+        c->proc = p;
+        swtch(&c->context, &p->context);
+
+        // Don't re-enable interrupts on release.
+        mycpu()->intena = 0;
+
+        c->proc = 0;
+        found = 1;
+      }
+      release(&p->lock);
+    }
+#else
     for (p = proc; p < &proc[NPROC]; p++) {
       acquire(&p->lock);
       if (p->state == RUNNABLE) {
@@ -449,6 +650,7 @@ scheduler(void)
         // to release its lock and then reacquire it
         // before jumping back to us.
         p->state = RUNNING;
+        TRACE_EV(p->pid, "DISPATCH", "N/A", "N/A", 0, "SCHED");
         c->proc = p;
         swtch(&c->context, &p->context);
 
@@ -462,6 +664,7 @@ scheduler(void)
       }
       release(&p->lock);
     }
+#endif
     if (found == 0) {
       // nothing to run; stop running on this core until an interrupt.
       asm volatile("wfi");
@@ -502,10 +705,28 @@ yield(void)
 {
   struct proc *p = myproc();
   acquire(&p->lock);
-  p->state = RUNNABLE;
+#ifdef SCHED_MLFQ
+  TRACE_EV(p->pid, "YIELD", mlfq_qname[p->level], mlfq_qname[p->level], p->used, "VOLUNTARY_OR_QUANTUM");
+#else
+  TRACE_EV(p->pid, "YIELD", "N/A", "N/A", 0, "TICK");
+#endif
+  setrunnable(p);
   sched();
   release(&p->lock);
 }
+#ifdef SCHED_MLFQ
+void
+yield_preempt(void)
+{
+  struct proc *p = myproc();
+  acquire(&p->lock);
+  TRACE_EV(p->pid, "PREEMPT", mlfq_qname[p->level], mlfq_qname[p->level], p->used, "HIGHER_PRIO");
+  p->state = RUNNABLE;
+  p->qseq = mlfq_head_seq();
+  sched();
+  release(&p->lock);
+}
+#endif
 
 // A fork child's very first scheduling by scheduler()
 // will swtch to forkret.
@@ -565,6 +786,12 @@ sleep(void)
 
   acquire(&p->lock);
   if (p->chan != 0) {
+#ifdef SCHED_MLFQ
+    TRACE_EV(p->pid, "SLEEP", mlfq_qname[p->level], "SLEEPING", p->used, "BLOCK");
+#else
+    TRACE_EV(p->pid, "SLEEP", "N/A", "SLEEPING", 0, "BLOCK");
+#endif
+
     p->state = SLEEPING;
     sched();
   }
@@ -587,7 +814,12 @@ wakeup(void *chan)
       // If this waiting process has gotten so far as to actually
       // go to sleep, also set it back to RUNNING.
       if (p->state == SLEEPING) {
-        p->state = RUNNABLE;
+      #ifdef SCHED_MLFQ
+              TRACE_EV(p->pid, "WAKEUP", "SLEEPING", mlfq_qname[p->level], p->used, "WAKE");
+      #else
+              TRACE_EV(p->pid, "WAKEUP", "SLEEPING", "N/A", 0, "WAKE");
+      #endif
+        setrunnable(p);
       }
     }
     release(&p->lock);
@@ -611,7 +843,7 @@ kkill(int pid)
       p->killed = 1;
       if (p->state == SLEEPING) {
         // Wake process from sleep().
-        p->state = RUNNABLE;
+        setrunnable(p);
       }
       release(&p->lock);
       return 0;
